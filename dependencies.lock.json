@@ -1,0 +1,170 @@
+[
+  {
+    "role": "alpine",
+    "name": "musl-1.2.5-r24.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/musl-1.2.5-r24.apk",
+    "sha256": "d49d703392f1a6d2fe822db1b57e61735063077e1ad846d5f40d79fe507ec727",
+    "size": 414107
+  },
+  {
+    "role": "alpine",
+    "name": "busybox-1.37.0-r34.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/busybox-1.37.0-r34.apk",
+    "sha256": "fa7fad070289ba79cc3c776f0f4155213a9dc004832ffea9bb8a780ca37ed163",
+    "size": 505124
+  },
+  {
+    "role": "alpine",
+    "name": "kmod-34.2-r1.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/kmod-34.2-r1.apk",
+    "sha256": "2f36911b05c7ee3ea07ed10caf232dd90a2ed194a763f1cc1dbad44f7a13f7e8",
+    "size": 64483
+  },
+  {
+    "role": "alpine",
+    "name": "iproute2-minimal-6.17.0-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/iproute2-minimal-6.17.0-r0.apk",
+    "sha256": "215ebe3e85e1c1f739ffdb6da30f61bd88101d5157bfcc1910e325e6aae74dd2",
+    "size": 273645
+  },
+  {
+    "role": "alpine",
+    "name": "nftables-1.1.5-r2.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/nftables-1.1.5-r2.apk",
+    "sha256": "cacfd72780ff6d25ffee86e7339131510df808c7e3d86ebc38714dbd53c83120",
+    "size": 338365
+  },
+  {
+    "role": "alpine",
+    "name": "dnsmasq-2.91-r1.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/dnsmasq-2.91-r1.apk",
+    "sha256": "905ba0cdf2d6c30beed3c3e597765206f52f11a70d2dcae843d2572ec6e89768",
+    "size": 217725
+  },
+  {
+    "role": "alpine",
+    "name": "libmnl-1.0.5-r2.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/libmnl-1.0.5-r2.apk",
+    "sha256": "48474dde0d30a3c2e6de3f1e17b4b2eeb3f165f4655c2a4db394cdc500e90d44",
+    "size": 9027
+  },
+  {
+    "role": "alpine",
+    "name": "libnftnl-1.3.0-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/libnftnl-1.3.0-r0.apk",
+    "sha256": "42ae75adfaa6eb770375af159a06aad9e3ff656c48429eab360cda9988027f78",
+    "size": 65456
+  },
+  {
+    "role": "alpine",
+    "name": "jansson-2.14.1-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/jansson-2.14.1-r0.apk",
+    "sha256": "6dc100ea8b420ed1adabe13553325620afd9fbcae9b62de5b63c9bae0b7c2e91",
+    "size": 48775
+  },
+  {
+    "role": "alpine",
+    "name": "libcap2-2.78-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/libcap2-2.78-r0.apk",
+    "sha256": "d81631e1a710f3851246516e37aeeaa875b3c921a130c1210e3643a7e24e3b2d",
+    "size": 21581
+  },
+  {
+    "role": "alpine",
+    "name": "zstd-libs-1.6.0-r1.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/zstd-libs-1.6.0-r1.apk",
+    "sha256": "6b4ba996d4d41a361bd7d1fd2cd0fedd2436d3cec5fc944d7b489ad7f5621960",
+    "size": 346649
+  },
+  {
+    "role": "alpine",
+    "name": "xz-libs-5.8.5-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/xz-libs-5.8.5-r0.apk",
+    "sha256": "c3787b5f5704a95f5915731013eaf295683b3d0673d15e6252f6c1470d17431a",
+    "size": 120381
+  },
+  {
+    "role": "alpine",
+    "name": "libcrypto3-3.5.10-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/libcrypto3-3.5.10-r0.apk",
+    "sha256": "e36330f81a5177dcb9d77d14ea8a19563269a45d5bf7e8f8b6f4d54d4a51f86f",
+    "size": 1981270
+  },
+  {
+    "role": "alpine",
+    "name": "libelf-0.194-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/libelf-0.194-r0.apk",
+    "sha256": "5dffa764cff5a2858ec3279174e467fba2b2011dc3550e934a15e72e5ee01d19",
+    "size": 43420
+  },
+  {
+    "role": "alpine",
+    "name": "zlib-1.4-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/zlib-1.4-r0.apk",
+    "sha256": "22ff5ae6b704ac1786d6565dcb3f5dde489e44a5038297a565382b76f656ee08",
+    "size": 56762
+  },
+  {
+    "role": "alpine",
+    "name": "gmp-6.3.0-r4.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/gmp-6.3.0-r4.apk",
+    "sha256": "5aa4a73a11126f2bc757ef1fee1eddb70105bd38f2659ae93aae1fafa02a0359",
+    "size": 220080
+  },
+  {
+    "role": "alpine",
+    "name": "readline-8.3.1-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/readline-8.3.1-r0.apk",
+    "sha256": "6d29b98eafff4aebaed4e61fca8329fbf7b26489a29fefc1d4462610d687303b",
+    "size": 127218
+  },
+  {
+    "role": "alpine",
+    "name": "libncursesw-6.5_p20251123-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/libncursesw-6.5_p20251123-r0.apk",
+    "sha256": "233f20a6d64d87afbc4b03ad3e7508f5d56af747508c395ba7a6c5f1033b15f0",
+    "size": 158748
+  },
+  {
+    "role": "alpine",
+    "name": "ca-certificates-bundle-20261020-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/ca-certificates-bundle-20261020-r0.apk",
+    "sha256": "a4c5de1bf37652cd98cbe71aec209512ae0508a964961957a6c9650f795e46c4",
+    "size": 107116
+  },
+  {
+    "role": "alpine",
+    "name": "syslinux-6.04_pre1-r19.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/syslinux-6.04_pre1-r19.apk",
+    "sha256": "530d9a99942d4ca6a66f80f4b18f6495280417c95830526f5ee373e8baef4c51",
+    "size": 2100370
+  },
+  {
+    "role": "alpine",
+    "name": "linux-virt-6.18.71-r0.apk",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.23/main/x86_64/linux-virt-6.18.71-r0.apk",
+    "sha256": "56811235f60d1f3716fc1de2cce6b746c50c747b950bdbec8d7b106a1f80544e",
+    "size": 42314316
+  },
+  {
+    "role": "engine",
+    "name": "sing-box-1.14.12-linux-amd64.tar.gz",
+    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.12/sing-box-1.14.12-linux-amd64.tar.gz",
+    "sha256": "46c37c49897680f296d2af2b142ddc02fce6f9db139ffbf51b61389f6c22be2a",
+    "size": 30321950
+  },
+  {
+    "role": "iso",
+    "name": "pycdlib-1.23.0-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/6a/38/0cf20ad9d8371f5a73ebe63891ea3bff92ca9b56948bd686d4ea7c55a5e5/pycdlib-1.23.0-py3-none-any.whl",
+    "sha256": "c45d8b18b49a9845e1548c697441632dbd87b29f20ecee819837577f11724a77",
+    "size": 244748
+  },
+  {
+    "role": "python",
+    "name": "python-3.14.11-embed-amd64.zip",
+    "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
+    "sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
+    "size": 12663205
+  }
+]

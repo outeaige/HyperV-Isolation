@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cmd -text
+*.ps1 text eol=lf
+*.sh text eol=lf
+*.nft text eol=lf
+*.py text eol=lf

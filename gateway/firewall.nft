@@ -1,0 +1,24 @@
+#!/usr/sbin/nft -f
+# The appliance starts from a new RAM disk. No host firewall is touched.
+table inet isolation {
+    chain local_in {
+        type filter hook input priority filter; policy drop;
+        iifname "lo" accept
+        iifname "wan0" udp sport 67 udp dport 68 accept
+        iifname "lan0" ether saddr @CLIENT_MAC@ udp sport 68 udp dport 67 accept
+        iifname "wan0" ip saddr @ENDPOINT@ tcp sport @PORT@ ct state established accept
+    }
+    chain local_out {
+        type filter hook output priority filter; policy drop;
+        oifname "lo" accept
+        oifname "wan0" udp sport 68 udp dport 67 accept
+        oifname "lan0" udp sport 67 udp dport 68 accept
+        oifname "wan0" ip daddr @ENDPOINT@ tcp dport @PORT@ accept
+    }
+    chain transit {
+        type filter hook forward priority filter; policy drop;
+        iifname "lan0" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 } counter drop
+        iifname "lan0" oifname "tunnel0" ether saddr @CLIENT_MAC@ ip saddr @CLIENT@ meta l4proto { tcp, udp } counter accept
+        iifname "tunnel0" oifname "lan0" ip daddr @CLIENT@ ct state established,related counter accept
+    }
+}
