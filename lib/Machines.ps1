@@ -166,7 +166,8 @@ function Get-IsolationMachine($Record,$Paths,[string]$HomeDir,[string]$Role) {
     $fresh = -not $vm
     $gateway = $Role -eq 'Gateway'
     $generation = if ($gateway) { 1 } else { 2 }
-    $memory = if ($gateway) { 1536MB } else { $Record.MemoryGB * 1GB }
+    $dynamic = -not $gateway -and $Record.Version -eq 3
+    $memory = if ($gateway) { 1536MB } elseif ($dynamic) { $Record.StartupGB * 1GB } else { $Record.MemoryGB * 1GB }
     $count = if ($gateway) { 2 } else { $Record.Cpu }
     if (-not $vm) {
         $vm = New-VM -Name ('HVI-'+$Role) -Generation $generation -NoVHD -MemoryStartupBytes $memory -Path $Paths.Dir
@@ -178,7 +179,11 @@ function Get-IsolationMachine($Record,$Paths,[string]$HomeDir,[string]$Role) {
     }
     if ($vm.State -ne 'Off' -or @(Get-VMSnapshot -VM $vm).Count) { throw '配置中的虚拟机必须关机且没有检查点。' }
     Set-VMProcessor -VM $vm -Count $count
-    Set-VMMemory -VM $vm -DynamicMemoryEnabled $false -StartupBytes $memory
+    if ($dynamic) {
+        Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -MinimumBytes 4GB -StartupBytes $memory -MaximumBytes ($Record.MemoryGB * 1GB) -Buffer 20
+    } else {
+        Set-VMMemory -VM $vm -DynamicMemoryEnabled $false -StartupBytes $memory
+    }
     Set-IsolationLinks $Record $vm $Role $fresh
     if ($gateway) {
         Assert-IsolationComPort $vm $Record -Configure
@@ -239,10 +244,14 @@ function Assert-IsolationConfiguration($Record,$Paths) {
     Assert-IsolationMembers $Record
     foreach ($role in 'Gateway','Guest') {
         $vm = Get-IsolationResource $Record $role
-        $memory = if ($role -eq 'Gateway') { 1536MB } else { $Record.MemoryGB * 1GB }
+        $dynamic = $role -eq 'Guest' -and $Record.Version -eq 3
+        $memory = if ($role -eq 'Gateway') { 1536MB } elseif ($dynamic) { $Record.StartupGB * 1GB } else { $Record.MemoryGB * 1GB }
         $count = if ($role -eq 'Gateway') { 2 } else { $Record.Cpu }
-        if ($vm.ProcessorCount -ne $count -or $vm.MemoryStartup -ne $memory -or $vm.DynamicMemoryEnabled -ne $false) {
-            throw "虚拟机 $role 的处理器数量或静态内存与记录不符。"
+        if ($vm.ProcessorCount -ne $count -or $vm.MemoryStartup -ne $memory -or $vm.DynamicMemoryEnabled -ne $dynamic) {
+            throw "虚拟机 $role 的处理器数量或内存设置与记录不符。"
+        }
+        if ($dynamic -and ($vm.MemoryMinimum -ne 4GB -or $vm.MemoryMaximum -ne ($Record.MemoryGB * 1GB))) {
+            throw '来宾动态内存范围与部署记录不符。'
         }
         $links = @(Get-IsolationLinks $Record $role)
         $nics = @(Get-VMNetworkAdapter -VM $vm)
@@ -263,6 +272,7 @@ function Assert-IsolationConfiguration($Record,$Paths) {
             $expected = @($Paths.Gateway)
         } else {
             Assert-IsolationDrive $vm $Record $Paths
+            Assert-IsolationGpuBinding $Record $vm
             $firmware = Get-VMFirmware -VM $vm
             if (-not (Get-VMSecurity -VM $vm).TpmEnabled -or $firmware.SecureBoot -ne 'On' -or
                 ($firmware.SecureBootTemplate -replace '\s','') -ne 'MicrosoftWindows') {
@@ -283,6 +293,7 @@ function Assert-IsolationConfiguration($Record,$Paths) {
                 continue
             }
             $expected = @($Paths.Tools)
+            if ($Record.Version -eq 3 -and $Record.GpuStage -eq 'Attached') { $expected += Get-IsolationGpuDisc $Record $Paths }
             if ($Record.Stage -ne 'Installed') {
                 if ($Record.ImageIndex) { $expected = @($Paths.Answer) }
                 $expected += $Paths.Windows

@@ -16,7 +16,7 @@ if ([IO.Directory]::Exists($fixtureRoot)) { throw 'Fixture directory collision' 
 $dispatch = "$fixtureRoot\Deploy.ps1"
 [IO.File]::Copy("$source\Deploy.ps1",$dispatch,$false)
 $stubs = @()
-foreach ($unit in 'State','Readiness','WindowsMedia','Diagnostics','Media','Host','Machines','Lifecycle') {
+foreach ($unit in 'State','Readiness','WindowsMedia','Diagnostics','Media','Host','Gpu','Machines','Lifecycle') {
     $stubs += ('. "$PSScriptRoot\lib\' + $unit + '.ps1"')
     [IO.File]::WriteAllText("$fixtureRoot\lib\$unit.ps1",'# Empty fixture. All operations are intercepted by Test-Flow.ps1.')
 }
@@ -44,7 +44,8 @@ function Read-IsolationState($HomeDir) {
     $sim.Current
 }
 function New-IsolationRun($Info,$SourceRoot,$HomeDir,$WindowsIso,$UplinkName,$Cpu,$MemoryGB,$DiskGB,$ImageIndex,
-                          [switch]$Download,[switch]$Automatic) {
+                          [switch]$Download,[switch]$Automatic,$IsoSha256) {
+    if ($DiskGB -ne 120 -or $Cpu -or $MemoryGB) { throw 'Unexpected automatic sizing defaults' }
     if (-not $Info.Ready -or $SourceRoot -ne $fixtureRoot -or $HomeDir -ne $fixtureRoot -or $sim.Current) {
         throw 'Unexpected run creation'
     }
@@ -52,7 +53,7 @@ function New-IsolationRun($Info,$SourceRoot,$HomeDir,$WindowsIso,$UplinkName,$Cp
     $sim.Created++
     $sim.Auto = [bool]$Automatic
     $sim.Download = [bool]$Download
-    $sim.Current = [pscustomobject]@{Stage='Prepared'}
+    $sim.Current = [pscustomobject]@{Stage='Prepared';Version=3;WindowsHash=('a'*64)}
     $sim.Current
 }
 function Get-IsolationPaths($HomeDir,$Record) {
@@ -84,6 +85,12 @@ function Complete-IsolationSetup($Record,$Paths,$HomeDir) {
 }
 function Get-IsolationStatus($Record,$Paths) { $sim.Events += 'Status' }
 function Remove-IsolationRun { throw 'Unexpected removal' }
+function Get-IsolationGpuInventory { $sim.Events += 'ReadGpu' }
+function Show-IsolationGpuInventory { $sim.Events += 'ShowGpu' }
+function Request-IsolationGpu($Record,$Paths,$HomeDir,$SourceRoot) {
+    if ($Record.Stage -ne 'Installed' -or $sim.Running) { throw 'GPU wizard before shutdown' }
+    $sim.Events += 'OfferGpu'
+}
 function Set-IsolationGpu { throw 'Unexpected GPU operation' }
 function Start-Process($FilePath,$ArgumentList) {
     if ($FilePath -ne "$env:SystemRoot\System32\vmconnect.exe" -or ($ArgumentList -join ',') -ne 'localhost,HVI-Guest' -or
@@ -166,7 +173,7 @@ Invoke-Flow $install 10 'Host,Enable'
 Assert-Flow (-not $sim.Lock -and -not $sim.Current -and -not $sim.Reports.Count) 'reboot before store or provisioning'
 $sim.Ready = $true
 $sim.Answer = 'DONE'
-Invoke-Flow $install 0 'Host,Open,Read,New,Paths,Wire,Boot,Console,Answer,Finish,Boot,Console,Report,Save'
+Invoke-Flow $install 0 'Host,Open,Read,New,Paths,Wire,Boot,Console,Answer,Finish,OfferGpu,Boot,Console,Report,Save'
 Assert-Flow ($sim.Auto -and $sim.Download -and $sim.Running) 'pass options and restart after DONE'
 Assert-FlowReport Install Console Installed $false
 Invoke-Flow $install 0 'Host,Open,Read,Paths,Boot,Console,Report,Save'

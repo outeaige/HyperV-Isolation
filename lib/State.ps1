@@ -1,12 +1,14 @@
 ﻿# Windows PowerShell 5.1. No probes on import.
 function Get-IsolationPlan {
     [pscustomobject][ordered]@{
-        Mode='OfflinePlan'; Version='0.2.0-preview.1'
+        Mode='OfflinePlan'; Version='0.3.0-preview.1'
         Changes=$false; HostChecked=$false; EgressVerified=$false
         Gateway='Gen1 / 2 vCPU / 1536 MiB / private LAN + selected uplink'
         Guest='Gen2 / Secure Boot / vTPM / one private NIC / new dynamic VHDX'
-        DefaultResources='Manual CLI defaults: 4 vCPU / 8 GiB RAM / 96 GiB max disk / GPU off'
-        AutomaticResources='Wizard: 2-4 vCPU / 4-8 GiB RAM / 64-96 GiB max disk / GPU off'
+        DefaultResources='Hyper-V scheduled vCPU (2-32 auto), dynamic RAM (4 GiB minimum), 120 GiB growing VHDX'
+        CPU='Shared scheduling, fixed vCPU count while running, no host pinning'
+        GPU='Local model and driver matching. Optional experimental GPU-P, verification runs in guest'
+        WindowsMedia='Bring a licensed x64 ISO or get one from https://www.microsoft.com/zh-cn/software-download/windows11'
         Next='一键部署.cmd or Start.cmd or Deploy.ps1 -Action Check'
     }
 }
@@ -55,7 +57,8 @@ function Open-IsolationStore([string]$HomeDir) {
     [IO.File]::Open($lockFile,'OpenOrCreate','ReadWrite','None')
 }
 
-function New-IsolationIdentity([string]$UplinkId,[int]$Cpu,[int]$MemoryGB,[int]$DiskGB,[int]$ImageIndex,[string]$Subnet) {
+function New-IsolationIdentity([string]$UplinkId,[int]$Cpu,[int]$MemoryGB,[int]$DiskGB,[int]$ImageIndex,[string]$Subnet,[int]$StartupGB=0) {
+    if (-not $StartupGB) { $StartupGB=[Math]::Min(8,$MemoryGB) }
     $id = [guid]::NewGuid().ToString('N')
     $macs = @()
     do {
@@ -63,16 +66,17 @@ function New-IsolationIdentity([string]$UplinkId,[int]$Cpu,[int]$MemoryGB,[int]$
         if ($m -notin $macs) { $macs += $m }
     } until ($macs.Count -eq 3)
     [pscustomobject][ordered]@{
-        Version=2; Run=$id; Stage='Prepared'; UplinkId=$UplinkId; Subnet=$Subnet
+        Version=3; Run=$id; Stage='Prepared'; UplinkId=$UplinkId; Subnet=$Subnet
         SwitchId=''; GatewayId=''; GuestId=''; GpuId=''; DiskId=''
         Wan=$macs[0]; Lan=$macs[1]; Client=$macs[2]
-        Cpu=$Cpu; MemoryGB=$MemoryGB; DiskGB=$DiskGB; ImageIndex=$ImageIndex
+        GpuStage='None'; GpuKey=''; GpuDisc=''; GpuHash=''
+        Cpu=$Cpu; StartupGB=$StartupGB; MemoryGB=$MemoryGB; DiskGB=$DiskGB; ImageIndex=$ImageIndex
         GatewayHash=''; WindowsHash=''; ToolsHash=''; AnswerHash=''
     }
 }
 
 function Assert-IsolationState($Record) {
-    if ($Record.Version -ne 2 -or $Record.Run -cnotmatch '^[a-f0-9]{32}$' -or
+    if ($Record.Version -notin 2,3 -or $Record.Run -cnotmatch '^[a-f0-9]{32}$' -or
         $Record.Stage -notin 'Prepared','Wired','Ready','Finishing','Installed','Removing' -or
         $Record.Subnet -notmatch '^10\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])\.(?:[1-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])\.0/24$') {
         throw '状态记录格式无效。'
@@ -92,6 +96,15 @@ function Assert-IsolationState($Record) {
     }
     if ($Record.Cpu -notin (2..64) -or $Record.MemoryGB -notin (4..512) -or $Record.DiskGB -notin (64..2048) -or $Record.ImageIndex -notin (0..999)) {
         throw '来宾资源参数无效。'
+    }
+    if ($Record.Version -eq 3) {
+        if ($Record.StartupGB -notin (4..8) -or $Record.StartupGB -gt $Record.MemoryGB) { throw '动态内存启动值无效。' }
+        if ($Record.GpuStage -cnotin 'None','Preparing','Attached','Detaching') { throw 'GPU 阶段无效。' }
+        if ($Record.GpuStage -ceq 'None') {
+            if ($Record.GpuKey -or $Record.GpuDisc -or $Record.GpuHash -or $Record.GpuId) { throw '存在未完成的 GPU 记录。' }
+        } elseif ($Record.Stage -ne 'Installed' -or $Record.GpuKey -cnotmatch '\A[0-9a-f]{64}\z' -or
+            $Record.GpuDisc -cnotmatch '\A[0-9a-f]{32}\z' -or $Record.GpuHash -notmatch '\A[0-9a-f]{64}\z' -or
+            ($Record.GpuStage -ceq 'Attached' -and -not $Record.GpuId)) { throw 'GPU 关联信息不完整。' }
     }
     foreach ($hash in @($Record.GatewayHash,$Record.WindowsHash,$Record.ToolsHash,$Record.AnswerHash)) {
         if ($hash -notmatch '^[a-f0-9]{64}$') { throw '介质校验信息缺失。' }
@@ -140,7 +153,20 @@ function Get-IsolationPaths([string]$HomeDir,$Record) {
     }
 }
 
+function Get-IsolationGpuDisc($Record,$Paths) {
+    if ($Record.Version -ne 3 -or $Record.GpuDisc -cnotmatch '\A[0-9a-f]{32}\z') { throw '没有可识别的 GPU 介质。' }
+    Join-Path $Paths.Dir ('GPU-'+$Record.GpuDisc+'.iso')
+}
+
 function Test-IsolationMedia($Record,$Paths) {
+    if ($Record.Version -eq 3 -and $Record.GpuStage -ne 'None') {
+        if ($Record.GpuStage -ne 'Attached') { throw 'GPU 操作未完成。请先使用菜单 8 恢复。' }
+        $gpuPath=Get-IsolationGpuDisc $Record $Paths
+        Assert-LocalPath $gpuPath
+        if (-not [IO.File]::Exists($gpuPath) -or (Get-FileHash -LiteralPath $gpuPath -Algorithm SHA256).Hash -ne $Record.GpuHash) {
+            throw 'GPU 光盘缺失或校验失败，请关机后用菜单 8 恢复。'
+        }
+    }
     $checks = @('Gateway','Tools')
     if ($Record.Stage -ne 'Installed') {
         $checks += 'Windows'

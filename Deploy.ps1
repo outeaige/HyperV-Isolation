@@ -5,10 +5,11 @@ param(
     [string]$Action='Plan',
     [switch]$Apply, [switch]$EnableHyperV, [switch]$Download, [switch]$Console, [switch]$Automatic,
     [switch]$ConfirmInstalled, [switch]$ConfirmRemoval, [switch]$ExperimentalGpu,
-    [string]$WindowsIso, [string]$UplinkName,
-    [ValidateRange(2,64)][int]$Cpu=4,
-    [ValidateRange(4,512)][int]$MemoryGB=8,
-    [ValidateRange(64,2048)][int]$DiskGB=96,
+    [string]$WindowsIso, [string]$UplinkName, [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$IsoSha256,
+    [switch]$InteractiveGpu, [switch]$BundleLocalDriver, [ValidateRange(1,999)][int]$GpuIndex,
+    [ValidateRange(2,64)][int]$Cpu,
+    [ValidateRange(4,512)][int]$MemoryGB,
+    [ValidateRange(64,2048)][int]$DiskGB=120,
     [ValidateRange(0,999)][int]$ImageIndex=0
 )
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,8 @@ if ($Action -notin 'Check','Status' -and -not $Apply) { throw '需要明确指�
 if ($Action -eq 'Remove' -and -not $ConfirmRemoval) { throw '请备份虚拟机、恢复密钥和数据后再指定 -ConfirmRemoval。' }
 if ($Action -eq 'Finish' -and -not $ConfirmInstalled) { throw '请确认 Windows 安装完成并正常关机后再指定 -ConfirmInstalled。' }
 if ($Action -eq 'GpuOn' -and -not $ExperimentalGpu) { throw 'GPU-P 属于实验选项，需要 -ExperimentalGpu。' }
+if (($InteractiveGpu -or $BundleLocalDriver -or $GpuIndex) -and $Action -ne 'GpuOn') { throw '显卡参数只用于 GpuOn。' }
+if ($InteractiveGpu -and ($BundleLocalDriver -or $GpuIndex)) { throw '交互模式中请现场选卡并确认是否需要驱动。' }
 if ($Automatic -and ($Action -ne 'Install' -or $PSBoundParameters.ContainsKey('Cpu') -or
     $PSBoundParameters.ContainsKey('MemoryGB') -or $PSBoundParameters.ContainsKey('DiskGB'))) {
     throw '自动资源分配仅用于 Install，不能同时指定手动 CPU、内存或磁盘参数。'
@@ -27,6 +30,7 @@ if ($Automatic -and ($Action -ne 'Install' -or $PSBoundParameters.ContainsKey('C
 . "$PSScriptRoot\lib\Diagnostics.ps1"
 . "$PSScriptRoot\lib\Media.ps1"
 . "$PSScriptRoot\lib\Host.ps1"
+. "$PSScriptRoot\lib\Gpu.ps1"
 . "$PSScriptRoot\lib\Machines.ps1"
 . "$PSScriptRoot\lib\Lifecycle.ps1"
 
@@ -37,7 +41,11 @@ $script:HviPhase='Store'
 $finished=$false
 try {
     $info = Get-IsolationHost
-    if ($Action -eq 'Check') { $info; return }
+    if ($Action -eq 'Check') {
+        $info
+        Show-IsolationGpuInventory @(Get-IsolationGpuInventory $info.Ready)
+        return
+    }
     if ($Action -eq 'Enable' -or ($Action -eq 'Install' -and $EnableHyperV -and -not $info.Ready)) {
         Enable-IsolationFeature $info
         if (-not $info.Ready) { exit 10 }
@@ -53,8 +61,9 @@ try {
     $record = Read-IsolationState $homeDir
     if ($Action -eq 'Install') {
         if (-not $record) {
-            $record = New-IsolationRun -Info $info -SourceRoot $PSScriptRoot -HomeDir $homeDir -WindowsIso $WindowsIso -UplinkName $UplinkName -Cpu $Cpu -MemoryGB $MemoryGB -DiskGB $DiskGB -ImageIndex $ImageIndex -Download:$Download -Automatic:$Automatic
+            $record = New-IsolationRun -Info $info -SourceRoot $PSScriptRoot -HomeDir $homeDir -WindowsIso $WindowsIso -UplinkName $UplinkName -Cpu $Cpu -MemoryGB $MemoryGB -DiskGB $DiskGB -ImageIndex $ImageIndex -Download:$Download -Automatic:$Automatic -IsoSha256 $IsoSha256
         } else {
+            if ($IsoSha256 -and $record.WindowsHash -ine $IsoSha256) { throw '指定摘要与已有部署不符。不会切换现有安装盘。' }
             Write-Host '继续已有部署。使用已记录的介质、上联和算力参数。'
         }
     }
@@ -62,6 +71,7 @@ try {
         if ($Action -eq 'Status') { Get-IsolationStatus $null $null; return }
         throw '没有本工具的活动部署。'
     }
+    if ($record.Version -eq 2) { Write-Host '检测到 0.2 记录。本次保留原有固定内存和磁盘配置，不做迁移。' }
     $paths = Get-IsolationPaths $homeDir $record
     $script:HviPhase='Operation'
     switch ($Action) {
@@ -69,7 +79,11 @@ try {
         'Stop'   { Stop-IsolationPair $record }
         'Finish' { Complete-IsolationSetup $record $paths $homeDir }
         'Remove' { Remove-IsolationRun $record $paths $homeDir }
-        'GpuOn'  { Set-IsolationGpu $record $paths $homeDir $true }
+        'GpuOn'  {
+            $script:HviPhase='GPU'
+            if ($InteractiveGpu) { Request-IsolationGpu $record $paths $homeDir $PSScriptRoot }
+            else { Set-IsolationGpu $record $paths $homeDir $true -SourceRoot $PSScriptRoot -GpuIndex $GpuIndex -BundleLocalDriver:$BundleLocalDriver }
+        }
         'GpuOff' { Set-IsolationGpu $record $paths $homeDir $false }
         { $_ -in 'Install','Start' } {
             if ($Action -eq 'Install' -and $record.Stage -eq 'Prepared') {
@@ -92,6 +106,8 @@ try {
                         if ((Read-Host '已完成首次登录并且来宾已关机，输入 DONE 卸下安装盘并重新启动来宾') -ceq 'DONE') {
                             $script:HviPhase='Finish'
                             Complete-IsolationSetup $record $paths $homeDir
+                            $script:HviPhase='GPU'
+                            Request-IsolationGpu $record $paths $homeDir $PSScriptRoot
                             $again=$true
                         }
                     }

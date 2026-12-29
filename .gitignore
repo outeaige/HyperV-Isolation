@@ -44,3 +44,15 @@
 !/tests/Test-Flow.ps1
 !/tests/Test-Automation.ps1
 !/tests/Test-WindowsMedia.ps1
+!/ISO/
+!/.github/
+!/.github/ISSUE_TEMPLATE/
+!/lib/Gpu.ps1
+!/guest/Compute.cmd
+!/guest/GpuProbe.cs
+!/guest/Verify-Compute.ps1
+!/tests/Test-Gpu.ps1
+!/tests/Test-Prepare.ps1
+!/ISO/README.md
+!/docs/算力共享.md
+!/.github/ISSUE_TEMPLATE/installation.md

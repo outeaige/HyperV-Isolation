@@ -7,6 +7,7 @@ Set-StrictMode -Version Latest
 $PSModuleAutoLoadingPreference = 'None'
 Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
 . "$PSScriptRoot\..\lib\State.ps1"
+. "$PSScriptRoot\..\lib\Gpu.ps1"
 . "$PSScriptRoot\..\lib\Machines.ps1"
 
 . "$PSScriptRoot\..\lib\Lifecycle.ps1"
@@ -38,6 +39,7 @@ function Save-IsolationState([string]$HomeDir, $Record) {
     if ($HomeDir -ne 'fixture' -and $HomeDir -ne $script:retireHome) { throw 'unexpected home' }
     Assert-IsolationState $Record
     if ($script:f.Hold -eq ('Save-' + $Record.Stage)) { throw 'mock persistence failure' }
+    if ($script:f.Hold -eq 'Save-GpuId' -and $Record.GpuId -and $Record.GpuStage -eq 'Preparing') { throw 'mock GPU persistence failure' }
     if ($script:f.Hold -eq 'Save-DiskId' -and $Record.DiskId) { throw 'mock disk persistence failure' }
     if ($Record.Stage -eq 'Ready' -and @($script:f.Machines | Where-Object { $_.State -ne 'Running' }).Count) {
         throw 'premature Ready'
@@ -71,6 +73,7 @@ function New-VM($Name, $Generation, [switch]$NoVHD, $MemoryStartupBytes, $Path) 
     $vm = [pscustomobject]@{
         Name=$Name; Id=[guid]::NewGuid(); Generation=$Generation; State='Off'; Notes=''
         AutomaticCheckpointsEnabled=$true; AutomaticStartAction=''; AutomaticStopAction=''
+        CPUUsage=27; MemoryAssigned=6GB; MemoryDemand=5GB; MemoryMinimum=0; MemoryMaximum=0
         MemoryStartup=$MemoryStartupBytes; DynamicMemoryEnabled=$true; ProcessorCount=0; TpmEnabled=$false; Protector=$false
         SecureBoot='Off'; SecureBootTemplate=''; Boot=@(); Partitions=@(); Disks=@(); Dvds=@(); Snapshots=@()
         Com1=[pscustomobject]@{Path=''}
@@ -89,7 +92,11 @@ function Set-VM($VM, $Notes, $AutomaticCheckpointsEnabled, $AutomaticStartAction
     $VM.AutomaticStopAction = $AutomaticStopAction
 }
 function Set-VMProcessor($VM,$Count) { $VM.ProcessorCount = $Count }
-function Set-VMMemory($VM,$DynamicMemoryEnabled,$StartupBytes) {
+function Set-VMMemory($VM,$DynamicMemoryEnabled,$StartupBytes,$MinimumBytes,$MaximumBytes,$Buffer) {
+    if ($DynamicMemoryEnabled) {
+        if ($VM.Name -ne 'HVI-Guest' -or $Buffer -ne 20) { throw 'invalid memory target' }
+        $VM.MemoryMinimum=$MinimumBytes; $VM.MemoryMaximum=$MaximumBytes
+    }
     $VM.DynamicMemoryEnabled = $DynamicMemoryEnabled
     $VM.MemoryStartup = $StartupBytes
 }
@@ -174,6 +181,7 @@ function Get-VMFirmware($VM) { $VM }
 $script:retireHome = ''
 $script:retireTarget = ''
 function Join-Path($Path,$ChildPath) {
+    if ($Path -eq 'fixture/run' -and $ChildPath -cmatch '^GPU-[0-9a-f]{32}\.iso$') { return $Path+'/'+$ChildPath }
     if (-not $script:retireHome -or -not (
         ($Path -eq $script:retireHome -and $ChildPath -eq 'active.json') -or
         ($Path -eq $script:retireTarget -and $ChildPath -eq 'retired.json'))) {
@@ -198,14 +206,24 @@ function Remove-VMDvdDrive($VMDvdDrive,[switch]$Confirm) {
     $vm = $script:f.Machines[1]
     $vm.Dvds = @($vm.Dvds | Where-Object { $_ -ne $VMDvdDrive })
 }
-function Get-VMHostPartitionableGpu { $script:f.Gpus }
+function Get-IsolationGpuInventory { $script:f.Gpus }
+function Get-VMHostPartitionableGpu { throw 'No hardware enumeration in the machine suite' }
+function New-IsolationGpuMedia($SourceRoot,$HomeDir,$Paths,$Card,[switch]$BundleLocalDriver) {
+    if ($HomeDir -ne 'fixture' -or $Card.Instance -ne 'fixture-gpu') { throw 'unexpected private disc target' }
+    if ($script:f.Hold -eq 'GpuBuild') { throw 'mock driver media failure' }
+    $id=[guid]::NewGuid().ToString('N')
+    [pscustomobject]@{ Id=$id; Hash='e'*64 }
+}
 function Get-VMGpuPartitionAdapter($VM) { $VM.Partitions }
-function Add-VMGpuPartitionAdapter($VM,$InstancePath) {
+function Add-VMGpuPartitionAdapter($VM,$InstancePath,[switch]$Passthru) {
+    if (-not $Passthru) { throw 'missing GPU identity requirement' }
+    if ($script:f.Hold -eq 'GpuAdd') { throw 'mock attach failure' }
     if ($VM.Name -ne 'HVI-Guest' -or $VM.State -ne 'Off' -or $InstancePath -ne 'fixture-gpu') {
         throw 'unexpected GPU assignment'
     }
     $VM.Partitions += [pscustomobject]@{Id=[guid]::NewGuid(); InstancePath=$InstancePath}
     $script:f.GpuAdds++
+    $VM.Partitions[-1]
 }
 function Remove-VMGpuPartitionAdapter($VMGpuPartitionAdapter,[switch]$Confirm) {
     $vm = $script:f.Machines[1]
@@ -265,6 +283,16 @@ function New-MachineFixture([int]$Index,[switch]$BeforeProvision) {
     Assert-IsolationTopology $script:record $script:paths
 }
 
+# Old installations are read exactly as recorded, with their prior static memory.
+New-MachineFixture 0 -BeforeProvision
+$record.Version=2
+foreach ($name in 'StartupGB','GpuStage','GpuKey','GpuHash','GpuDisc') { $record.PSObject.Properties.Remove($name) }
+Initialize-IsolationMachines $record $paths 'fixture'
+Assert-IsolationTopology $record $paths
+Assert-Fixture ($script:f.Machines[1].MemoryStartup -eq 12GB -and -not $script:f.Machines[1].DynamicMemoryEnabled) '0.2 record stays fixed'
+$record.Stage='Installed'
+Assert-RejectedFixture { Set-IsolationGpu $record $paths 'fixture' $true } '旧版' 'legacy GPU upgrade refused'
+
 foreach ($index in 0,3) {
     New-MachineFixture $index
     $gw = $script:f.Machines[0]
@@ -275,7 +303,8 @@ foreach ($index in 0,3) {
     Assert-Fixture ($script:f.Lans.Count -eq 1 -and $lan.SwitchType -eq 'Private' -and $lan.Id -eq $record.SwitchId) 'private switch'
     Assert-Fixture ($script:f.Machines.Count -eq 2 -and $gw.Generation -eq 1 -and $guest.Generation -eq 2) 'generations'
     Assert-Fixture ($gw.ProcessorCount -eq 2 -and $gw.MemoryStartup -eq 1536MB -and -not $gw.DynamicMemoryEnabled) 'gateway sizing'
-    Assert-Fixture ($guest.ProcessorCount -eq 6 -and $guest.MemoryStartup -eq 12GB -and -not $guest.DynamicMemoryEnabled) 'guest sizing'
+    Assert-Fixture ($guest.ProcessorCount -eq 6 -and $guest.MemoryStartup -eq 8GB -and $guest.DynamicMemoryEnabled -and
+        $guest.MemoryMinimum -eq 4GB -and $guest.MemoryMaximum -eq 12GB) 'guest sizing'
     Assert-Fixture ($gw.Com1.Path -eq (Get-IsolationPipePath $record) -and -not $guest.Com1.Path) 'dedicated gateway serial path'
     Assert-Fixture ($gw.Disks.Count -eq 0 -and $gw.Boot[0] -eq 'CD' -and $gw.Dvds[0].Path -eq $paths.Gateway) 'RAM gateway'
     Assert-Fixture ($guest.TpmEnabled -and $guest.Protector -and $guest.SecureBoot -eq 'On' -and $guest.SecureBootTemplate -eq 'MicrosoftWindows') 'TPM and secure boot'
@@ -367,9 +396,17 @@ foreach ($vm in $gw,$guest) {
     $vm.MemoryStartup += 1GB
     Assert-RejectedFixture $topology '内存' 'startup memory drift'
     $vm.MemoryStartup -= 1GB
-    $vm.DynamicMemoryEnabled = $true
-    Assert-RejectedFixture $topology '内存' 'dynamic memory enabled externally'
-    $vm.DynamicMemoryEnabled = $false
+    $vm.DynamicMemoryEnabled = -not $vm.DynamicMemoryEnabled
+    Assert-RejectedFixture $topology '内存' 'changed memory mode'
+    $vm.DynamicMemoryEnabled = -not $vm.DynamicMemoryEnabled
+    if ($vm.Generation -eq 2) {
+        $vm.MemoryMaximum+=1GB
+        Assert-RejectedFixture $topology '内存' 'changed dynamic upper bound'
+        $vm.MemoryMaximum-=1GB
+        $vm.MemoryMinimum-=1GB
+        Assert-RejectedFixture $topology '内存' 'changed dynamic lower bound'
+        $vm.MemoryMinimum+=1GB
+    }
     $vm.AutomaticStopAction = 'Save'
     Assert-RejectedFixture $topology '自动启停' 'unsafe automatic stop policy'
     $vm.AutomaticStopAction = 'ShutDown'
@@ -509,6 +546,8 @@ foreach ($index in 0,3) {
     Assert-Fixture ($status.Guest -eq 'Running' -and $status.Gateway -eq 'Running' -and
         $status.TopologyAndMediaChecked -and -not $status.EgressVerified -and -not $status.WindowsInstallVerified -and
         -not $status.GpuWorkloadVerified) 'status boundaries'
+    Assert-Fixture ($status.DynamicMemory -and $status.AssignedMiB -eq 6144 -and $status.DemandMiB -eq 5120 -and
+        $status.DiskLimitGiB -eq 120 -and $status.CpuUsagePercent -eq 27) 'reported live counters'
     Assert-RejectedFixture $finish '关机' 'reject live Finish'
     Assert-RejectedFixture $remove '关机' 'reject live removal'
     $script:f.Hold = 'HVI-Guest'
@@ -560,24 +599,52 @@ $guest.State = 'Running'
 Assert-RejectedFixture $gpuOn '关机' 'reject live GPU attach'
 $guest.State = 'Off'
 Assert-RejectedFixture $gpuOn '一块' 'no GPU available'
-$script:f.Gpus = @([pscustomobject]@{Name='fixture-gpu'}, [pscustomobject]@{Name='other-gpu'})
+$script:f.Gpus = @([pscustomobject]@{Model='A';Index=1;Instance='fixture-gpu';Key='e'*64},
+    [pscustomobject]@{Model='B';Index=2;Instance='other-gpu';Key='f'*64})
 Assert-RejectedFixture $gpuOn '一块' 'no implicit GPU choice'
 $script:f.Gpus = @($script:f.Gpus[0])
+$script:f.Hold='GpuBuild'
+Assert-RejectedFixture $gpuOn 'driver media failure' 'GPU build refused'
+Assert-Fixture ($guest.Partitions.Count -eq 0 -and $record.GpuStage -eq 'None') 'no device after media failure'
+$script:f.Hold='GpuAdd'
+Assert-RejectedFixture $gpuOn 'attach failure' 'GPU attach failure after DVD'
+Assert-Fixture ($guest.Dvds.Count -eq 2 -and $record.GpuStage -eq 'Preparing') 'preparing persisted'
+Assert-RejectedFixture $start 'GPU' 'no boot on unfinished attachment'
+$script:f.Hold=''
+& $gpuOff
+Assert-Fixture ($guest.Dvds.Count -eq 1 -and $record.GpuStage -eq 'None') 'detachable after attach failure'
+$script:f.Hold='Save-GpuId'
+Assert-RejectedFixture $gpuOn '身份写入' 'GPU identity write failure'
+Assert-Fixture ($guest.Partitions.Count -eq 0 -and $script:f.GpuRemoves -eq 1) 'only returned adapter undone'
+$script:f.Hold=''
+& $gpuOff
+$script:f.GpuAdds=0; $script:f.GpuRemoves=0
 & $gpuOn
 & $gpuOn
 Assert-Fixture ($guest.Partitions.Count -eq 1 -and $script:f.GpuAdds -eq 1 -and $record.GpuId -eq [string]$guest.Partitions[0].Id) 'GPU attached once'
 Assert-RejectedFixture $remove 'GpuOff' 'detach before removal'
+Assert-Fixture ($guest.Dvds.Count -eq 2 -and $record.GpuStage -eq 'Attached') 'GPU pairing disc attached'
+$script:f.Gpus[0].Key='d'*64
+Assert-RejectedFixture $start '显卡或驱动' 'changed host driver'
+$script:f.Gpus[0].Key='e'*64
+$guest.Partitions[0].InstancePath='other-gpu'
+Assert-RejectedFixture $start '物理设备' 'swapped GPU path'
+$guest.Partitions[0].InstancePath='fixture-gpu'
 $savedGpu = $record.GpuId
 $record.GpuId = ''
 Assert-RejectedFixture $gpuOff '非本工具' 'unrecognized GPU ID'
-Assert-RejectedFixture $remove '未登记' 'unknown GPU prevents VM removal'
+Assert-RejectedFixture $remove 'GpuOff' 'unknown GPU prevents VM removal'
 $record.GpuId = $savedGpu
 $guest.Partitions += [pscustomobject]@{Id=[guid]::NewGuid()}
 Assert-RejectedFixture $gpuOff '非本工具' 'multiple attached adapters'
 $guest.Partitions = @($guest.Partitions[0])
+$script:f.Hold=Get-IsolationGpuDisc $record $paths
+Assert-RejectedFixture $gpuOff 'DVD busy' 'interrupted GPU removal'
+Assert-Fixture ($record.GpuStage -eq 'Detaching' -and $guest.Partitions.Count -eq 0) 'GPU removal can resume'
+$script:f.Hold=''
 & $gpuOff
 & $gpuOff
-Assert-Fixture ($guest.Partitions.Count -eq 0 -and $script:f.GpuRemoves -eq 1 -and -not $record.GpuId) 'GPU detached once'
+Assert-Fixture ($guest.Partitions.Count -eq 0 -and $script:f.GpuRemoves -eq 1 -and -not $record.GpuId -and $guest.Dvds.Count -eq 1 -and $record.GpuStage -eq 'None') 'GPU detached once'
 
 $gw.Snapshots = @('checkpoint')
 Assert-RejectedFixture $remove '检查点' 'reject removal with checkpoints'

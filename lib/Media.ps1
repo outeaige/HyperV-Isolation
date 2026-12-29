@@ -192,7 +192,7 @@ function Write-IsolationNodeInput {
 function Invoke-IsolationImageBuild {
     param(
         [string]$SourceRoot, [string]$Cache, [string]$Work, [string]$OutFile,
-        [ValidateSet('Demo','Node','Tools')][string]$Mode,
+        [ValidateSet('Demo','Node','Tools','Gpu')][string]$Mode, [string]$GpuSource,
         [Security.SecureString]$NodeUri, [hashtable]$Network, [int]$ImageIndex
     )
     $ErrorActionPreference = 'Stop'
@@ -243,7 +243,13 @@ function Invoke-IsolationImageBuild {
 
         $scriptName = 'gateway\build.py'
         $option = ''
-        if ($Mode -eq 'Tools') {
+        if ($Mode -eq 'Gpu') {
+            $scriptName = 'gateway\tools_iso.py'
+            $GpuSource=Resolve-IsolationMediaPath $GpuSource
+            if ([IO.Path]::GetDirectoryName($GpuSource) -ine $Work -or
+                [IO.Path]::GetFileName($GpuSource) -cnotmatch '\Agpu-source-[a-f0-9]{32}\z') { throw '显卡介质来源异常。' }
+            $option=' --gpu "'+$GpuSource+'"'
+        } elseif ($Mode -eq 'Tools') {
             $scriptName = 'gateway\tools_iso.py'
             $option = ' --index ' + $ImageIndex
         } elseif ($Mode -eq 'Demo') {
@@ -274,10 +280,11 @@ function Invoke-IsolationImageBuild {
         # Do not echo child diagnostics, even on errors.
         if ($process.ExitCode -ne 0 -or -not [IO.File]::Exists($iso)) {
             if ($Mode -eq 'Node') { throw '网关构建失败，请检查节点链接、支持的参数和缓存。' }
+            if ($Mode -eq 'Gpu') { throw '显卡配对盘构建失败。请检查缓存、磁盘和驱动包是否仅有一个匹配型号、版本及目录签名的 INF。可在菜单 7 只选 GPU，或菜单 4 用 CPU 启动。' }
             throw '构建失败，请检查源码、工作目录和缓存。'
         }
         $digest = (Get-FileHash -LiteralPath $iso -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($Mode -ne 'Tools') {
+        if ($Mode -notin 'Tools','Gpu') {
             try { $result = $stdout.Result | ConvertFrom-Json -ErrorAction Stop }
             catch { throw '网关构建输出异常。' }
             if ($result.demo -isnot [bool] -or $result.demo -ne ($Mode -eq 'Demo') -or $result.sha256 -cne $digest) {
@@ -332,4 +339,39 @@ function New-IsolationToolsImage {
         [ValidateRange(0,999)][int]$ImageIndex=0
     )
     Invoke-IsolationImageBuild $SourceRoot $Cache $Work $OutFile -Mode Tools -ImageIndex $ImageIndex
+}
+
+function Export-IsolationDisplayDriver([string]$Inf,[string]$OutDir) {
+    if ($Inf -notmatch '\Aoem[0-9]{1,8}\.inf\z') { throw '无法确认签名显示驱动对应的 INF。请使用不附带驱动的 GPU 模式。' }
+    $null=New-Item -ItemType Directory -Path $OutDir -ErrorAction Stop
+    # Export exactly the previously matched display package. Never run an installer on the host.
+    $null=& "$env:SystemRoot\System32\pnputil.exe" /export-driver $Inf $OutDir 2>&1
+    if ($LASTEXITCODE -ne 0) { throw '指定的显示驱动无法导出。可改选 GPU，仅连接适配器。' }
+}
+
+function New-IsolationGpuMedia {
+    param([string]$SourceRoot,[string]$HomeDir,$Paths,$Card,[switch]$BundleLocalDriver)
+    if ($BundleLocalDriver -and -not $Card.Inf) { throw '无法识别唯一的本机签名驱动包，请选择 GPU。' }
+    $id=[guid]::NewGuid().ToString('N')
+    $staging=Join-Path $Paths.Dir ('gpu-source-'+$id)
+    $out=Join-Path $Paths.Dir ('GPU-'+$id+'.iso')
+    Assert-LocalPath $staging
+    Assert-LocalPath $out
+    $cache=Join-Path $HomeDir 'cache'
+    Get-IsolationDependencies -SourceRoot $SourceRoot -Cache $cache
+    if ($BundleLocalDriver -and [IO.DriveInfo]::new([IO.Path]::GetPathRoot($HomeDir)).AvailableFreeSpace -lt 8GB) {
+        throw '准备本地驱动光盘需要更多临时空间。请预留 8 GiB 再试，或输入 GPU 只连接分区。'
+    }
+    $null=New-Item -ItemType Directory -Path $staging -ErrorAction Stop
+    $profile=[ordered]@{
+        Schema=1; VendorId=$Card.VendorId; DeviceId=$Card.DeviceId
+        Model=$Card.Model; Driver=$Card.Driver; Package=[bool]$BundleLocalDriver
+    }
+    [IO.File]::WriteAllText((Join-Path $staging 'profile.json'),($profile | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+    if ($BundleLocalDriver) {
+        Write-Host '正在导出本机匹配的显示驱动。私有介质和导出目录仅供本次测试，禁止上传。'
+        Export-IsolationDisplayDriver $Card.Inf (Join-Path $staging 'package')
+    }
+    $sha=Invoke-IsolationImageBuild -SourceRoot $SourceRoot -Cache $cache -Work $Paths.Dir -OutFile $out -Mode Gpu -GpuSource $staging
+    [pscustomobject]@{ Id=$id; Hash=$sha }
 }

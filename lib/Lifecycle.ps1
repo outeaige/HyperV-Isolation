@@ -75,31 +75,87 @@ function Complete-IsolationSetup($Record,$Paths,[string]$HomeDir) {
     Write-Host '已按用户确认卸下安装介质。请执行 Start，进入来宾完成三阶段网络验收。'
 }
 
-function Set-IsolationGpu($Record,$Paths,[string]$HomeDir,[bool]$Enable) {
+function Set-IsolationGpu {
+    param($Record,$Paths,[string]$HomeDir,[bool]$Enable,[string]$SourceRoot,
+          [int]$GpuIndex=0,[string]$SelectedKey,[switch]$BundleLocalDriver)
     if ($Record.Stage -ne 'Installed') { throw '请先完成安装并执行 Finish。' }
     $vm = Get-IsolationResource $Record Guest
-    if ($vm.State -ne 'Off') { throw 'GPU-P 操作前来宾必须关机。' }
-    $attached = @(Get-VMGpuPartitionAdapter -VM $vm)
+    if ($vm.State -ne 'Off') { throw 'GPU-P 操作前请让来宾正常关机。' }
+    $attached = @(Get-IsolationGpuAdapters $vm $true)
     if ($attached.Count -gt 1 -or ($attached.Count -eq 1 -and
         (-not $Record.GpuId -or [string]$attached[0].Id -ne $Record.GpuId))) {
-        throw '检测到非本工具记录的分区适配器。'
+        throw '检测到非本工具记录的分区适配器，保留原状。'
     }
     if ($Enable) {
+        if ($Record.Version -ne 3) { throw '旧版记录仅保留原设置，不自动迁移 GPU。' }
         Assert-IsolationTopology $Record $Paths
-        if ($attached.Count) { return }
-        if ($Record.GpuId) { throw '适配器身份记录不一致。' }
-        $gpus = @(Get-VMHostPartitionableGpu)
-        if ($gpus.Count -ne 1 -or -not $gpus[0].Name) { throw '需要恰好一块可分区的 GPU。不会自动挑选或修改驱动。' }
-        Add-VMGpuPartitionAdapter -VM $vm -InstancePath $gpus[0].Name
-        $attached = @(Get-VMGpuPartitionAdapter -VM $vm)
-        if ($attached.Count -ne 1 -or -not $attached[0].Id) { throw '无法确认 GPU-P 接入状态，请人工检查。' }
-        $Record.GpuId = [string]$attached[0].Id
-        Write-Host '已接入默认分区适配器。需在来宾单独验证驱动与实际计算任务。'
-    } else {
-        if ($attached.Count) { Remove-VMGpuPartitionAdapter -VMGpuPartitionAdapter $attached[0] -Confirm:$false }
-        $Record.GpuId = ''
+        if ($attached.Count) {
+            if ($SelectedKey -or $GpuIndex -or $BundleLocalDriver) { throw '如需重新选卡或更换光盘，请先通过菜单 8 撤回旧配对。' }
+            return
+        }
+        if ($Record.GpuStage -ne 'None' -or $Record.GpuId) { throw '请先完成上次显卡撤回。' }
+        if (-not $SelectedKey) { $SelectedKey=(Select-IsolationGpu @(Get-IsolationGpuInventory) $GpuIndex).Key }
+        $card=Find-IsolationGpu $SelectedKey
+        $disc=New-IsolationGpuMedia $SourceRoot $HomeDir $Paths $card -BundleLocalDriver:$BundleLocalDriver
+        # A long export may outlive the selection. Recheck the machine and exact device.
+        Assert-IsolationTopology $Record $Paths
+        $vm=Get-IsolationResource $Record Guest
+        if ($vm.State -ne 'Off') { throw '来宾不再处于关机状态。' }
+        $card=Find-IsolationGpu $SelectedKey
+        $Record.GpuDisc=$disc.Id
+        $Record.GpuHash=$disc.Hash
+        $Record.GpuKey=$SelectedKey
+        $Record.GpuStage='Preparing'
+        Save-IsolationState $HomeDir $Record
+        Set-IsolationDvd $vm (Get-IsolationGpuDisc $Record $Paths)
+        $new=@(Add-VMGpuPartitionAdapter -VM $vm -InstancePath $card.Instance -Passthru -ErrorAction Stop)
+        $check=@(Get-IsolationGpuAdapters $vm $true)
+        if ($new.Count -ne 1 -or -not $new[0].Id -or $check.Count -ne 1 -or
+            [string]$new[0].Id -ne [string]$check[0].Id -or [string]$check[0].InstancePath -ne $card.Instance) {
+            throw '无法核对新适配器的身份，已停止。请保留现场，不要接管未登记的设备。'
+        }
+        $Record.GpuId=[string]$new[0].Id
+        try { Save-IsolationState $HomeDir $Record }
+        catch {
+            # Compensate only for the exact adapter returned to this invocation.
+            $current=Get-IsolationResource $Record Guest
+            $again=@(Get-IsolationGpuAdapters $current $true)
+            if ($current.State -eq 'Off' -and $again.Count -eq 1 -and
+                [string]$again[0].Id -eq $Record.GpuId -and $again[0].InstancePath -eq $card.Instance) {
+                Remove-VMGpuPartitionAdapter -VMGpuPartitionAdapter $again[0] -Confirm:$false
+            }
+            throw 'GPU 身份写入失败，来宾仍未启动。请用菜单 8 核对和恢复。'
+        }
+        $Record.GpuStage='Attached'
+        Assert-IsolationTopology $Record $Paths
+        Save-IsolationState $HomeDir $Record
+        Write-Host ('已连接 '+$card.Model+'。启动后在来宾 HVI_TOOLS 光盘中运行 Compute.cmd 做实际计算验证。')
+        return
     }
+
+    if ($Record.Version -eq 3) {
+        if ($Record.GpuStage -eq 'None') { return }
+        $discPath=Get-IsolationGpuDisc $Record $Paths
+        $drives=@(Get-VMDvdDrive -VM $vm | Where-Object { $_.Path -eq $discPath })
+        if ($drives.Count -gt 1) { throw '存在重复的 GPU 光盘，已停止。' }
+        $Record.GpuStage='Detaching'
+        Save-IsolationState $HomeDir $Record
+    }
+    if ($attached.Count) {
+        Remove-VMGpuPartitionAdapter -VMGpuPartitionAdapter $attached[0] -Confirm:$false
+        if (@(Get-IsolationGpuAdapters $vm $true).Count) { throw 'GPU 分区仍在，请核对后重试。' }
+    }
+    if ($Record.Version -eq 3) {
+        if ($drives.Count) {
+            Remove-VMDvdDrive -VMDvdDrive $drives[0] -Confirm:$false
+            if (@(Get-VMDvdDrive -VM $vm | Where-Object { $_.Path -eq $discPath }).Count) { throw 'GPU 光盘仍在，请核对后重试。' }
+        }
+        $Record.GpuStage='None'
+        $Record.GpuKey=$Record.GpuHash=$Record.GpuDisc=''
+    }
+    $Record.GpuId=''
     Save-IsolationState $HomeDir $Record
+    Write-Host '已撤回本次 GPU 连接。来宾里已安装的驱动和本机私有文件均保留。'
 }
 
 function Remove-IsolationRun($Record,$Paths,[string]$HomeDir) {
@@ -111,8 +167,8 @@ function Remove-IsolationRun($Record,$Paths,[string]$HomeDir) {
         if ($vm -and ($vm.State -ne 'Off' -or @(Get-VMSnapshot -VM $vm).Count)) { throw '请先正常关机，确认不含任何检查点。' }
     }
     if ($lan) { Assert-IsolationMembers $Record }
-    if ($Record.GpuId) { throw '请先执行 GpuOff。' }
-    if ($guest -and @(Get-VMGpuPartitionAdapter -VM $guest).Count) { throw '来宾有未登记的 GPU 分区适配器，需手动复核。' }
+    if ($Record.GpuId -or ($Record.Version -eq 3 -and $Record.GpuStage -ne 'None')) { throw '请先执行 GpuOff。' }
+    if ($guest -and @(Get-IsolationGpuAdapters $guest).Count) { throw '来宾有未登记的 GPU 分区适配器，需手动复核。' }
     if ($gateway -and @(Get-VMHardDiskDrive -VM $gateway).Count) { throw '网关有额外磁盘。' }
     $early = $Record.Stage -eq 'Prepared' -or ($retry -and -not $Record.DiskId)
     if ($guest) {
@@ -155,6 +211,14 @@ function Get-IsolationStatus($Record,$Paths) {
         Stage=$Record.Stage; Gateway=if ($gateway) { [string]$gateway.State } else { 'Absent' }
         Guest=if ($guest) { [string]$guest.State } else { 'Absent' }
         TopologyAndMediaChecked=$checked; GpuRecorded=[bool]$Record.GpuId
+        VcpuCount=$Record.Cpu; DynamicMemory=($Record.Version -eq 3)
+        StartupGiB=if ($Record.Version -eq 3) { $Record.StartupGB } else { $Record.MemoryGB }
+        MemoryLimitGiB=$Record.MemoryGB; DiskLimitGiB=$Record.DiskGB
+        CpuUsagePercent=if ($guest -and $guest.State -eq 'Running') { $guest.CPUUsage } else { $null }
+        AssignedMiB=if ($guest -and $guest.State -eq 'Running') { [math]::Round($guest.MemoryAssigned/1MB) } else { $null }
+        DemandMiB=if ($guest -and $guest.State -eq 'Running') { [math]::Round($guest.MemoryDemand/1MB) } else { $null }
+        DiskFileGiB=if ($checked) { [math]::Round((Get-IsolationDisk $Record $Paths).FileSize/1GB,2) } else { $null }
+        GpuStage=if ($Record.Version -eq 3) { $Record.GpuStage } else { 'Legacy' }
         WindowsInstallVerified=$false; EgressVerified=$false; GpuWorkloadVerified=$false
     }
 }

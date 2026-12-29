@@ -28,8 +28,10 @@ try {
     & "$PSScriptRoot\Test-State.ps1" -Work $runs
     & "$PSScriptRoot\Test-WindowsMedia.ps1"
     & "$PSScriptRoot\Test-Automation.ps1" -Work $runs -Cache $Cache
+    & "$PSScriptRoot\Test-Prepare.ps1" -Work $runs
     & "$PSScriptRoot\Test-Flow.ps1" -Work $runs
     & "$PSScriptRoot\Test-Machines.ps1" -Work $runs
+    & "$PSScriptRoot\Test-Gpu.ps1" -Work $runs
     & "$PSScriptRoot\Test-Guest.ps1"
     & "$PSScriptRoot\Test-Media.ps1" -Cache $Cache -Work $runs
     $entry=Read-IsolationLock $root | Where-Object { $_.role -eq 'python' }

@@ -4,7 +4,7 @@ function New-IsolationResult([string]$Action,[string]$Phase,$Record,$Failure) {
     if ($null -eq $Record) { $stage='None' }
     elseif ($Record.Stage -cin 'Prepared','Wired','Ready','Finishing','Installed','Removing') { $stage=$Record.Stage }
     if ($Action -cnotin 'Enable','Install','Start','Stop','Finish','Remove','GpuOn','GpuOff') { $Action='Other' }
-    if ($Phase -cnotin 'Store','Preflight','Dependencies','WindowsMedia','ToolsMedia','GatewayMedia','Machines','Boot','Console','Finish','Operation') { $Phase='Other' }
+    if ($Phase -cnotin 'Store','Preflight','Dependencies','WindowsMedia','ToolsMedia','GatewayMedia','Machines','Boot','Console','Finish','Operation','GPU') { $Phase='Other' }
     $file=''; $line=0; $kind=''; $code=0
     if ($Failure) {
         $code=1
@@ -12,7 +12,7 @@ function New-IsolationResult([string]$Action,[string]$Phase,$Record,$Failure) {
         if ($kind -cnotmatch '\A[A-Za-z0-9]{1,64}\z') { $kind='Exception' }
         if ($Failure.InvocationInfo) {
             $name=[IO.Path]::GetFileName($Failure.InvocationInfo.ScriptName)
-            if ($name -cin 'Deploy.ps1','Host.ps1','State.ps1','Machines.ps1','Media.ps1','Lifecycle.ps1','WindowsMedia.ps1','Readiness.ps1') {
+            if ($name -cin 'Deploy.ps1','Host.ps1','State.ps1','Machines.ps1','Media.ps1','Lifecycle.ps1','WindowsMedia.ps1','Readiness.ps1','Gpu.ps1') {
                 $file=$name; $line=[int]$Failure.InvocationInfo.ScriptLineNumber
             }
         }

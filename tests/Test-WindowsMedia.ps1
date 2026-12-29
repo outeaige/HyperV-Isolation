@@ -116,6 +116,8 @@ $source="$PSScriptRoot\..\lib\WindowsMedia.ps1"
 $parseErrors=$null
 $tree=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$null,[ref]$parseErrors)
 Assert-MediaFixture ($parseErrors.Count -eq 0) 'parser'
+$tree=$tree.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-IsolationWindowsMedia'},$true)
+if (-not $tree) { throw 'Missing ISO validation' }
 $allowed=@('Assert-LocalPath','Test-Path','Get-DiskImage','Mount-DiskImage','Dismount-DiskImage','Get-Volume','Start-Sleep','Get-WindowsImage')
 foreach ($command in $tree.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst]},$true)) {
     $name=$command.GetCommandName()

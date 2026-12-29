@@ -1,6 +1,61 @@
 ﻿#requires -Version 5.1
 # Called only during an approved installation. Work must be the private store.
 # Read metadata only. A matching layout is not proof of authenticity or bootability.
+function Get-IsolationIsoCandidate([string]$SourceRoot) {
+    $box = Join-Path $SourceRoot 'ISO'
+    if (-not [IO.Directory]::Exists($box)) { return }
+    Assert-LocalPath $box
+    $images = @(Get-ChildItem -LiteralPath $box -File -Filter '*.iso')
+    if ($images.Count -eq 1) {
+        Assert-LocalPath $images[0].FullName
+        return $images[0].FullName
+    }
+    if ($images.Count -gt 1) { Write-Host 'ISO 目录里有多份镜像，请单独选择。' }
+}
+
+function Show-IsolationIsoPicker([string]$SourceRoot) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = [System.Windows.Forms.OpenFileDialog]::new()
+    try {
+        $dialog.Title='选择微软 Windows 11 x64 的 ISO 文件'
+        $dialog.Filter='Windows 11 (*.iso)|*.iso'
+        $dialog.CheckFileExists=$true
+        $dialog.Multiselect=$false
+        $dialog.RestoreDirectory=$true
+        $dialog.DereferenceLinks=$false
+        $dialog.InitialDirectory=$SourceRoot
+        if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { return $dialog.FileName }
+    } finally { $dialog.Dispose() }
+}
+
+function Resolve-IsolationWindowsIso([string]$SourceRoot,[string]$WindowsIso,[switch]$Automatic) {
+    if ($WindowsIso) { return $WindowsIso }
+    if (-not $Automatic) { return (Read-Host '请输入已核验且有授权的 Windows 11 x64 原版 ISO 完整路径').Trim().Trim('"') }
+    $candidate=Get-IsolationIsoCandidate $SourceRoot
+    if ($candidate) { Write-Host '已选用 ISO 文件夹里的唯一一份安装镜像。'; return $candidate }
+    $url='https://www.microsoft.com/zh-cn/software-download/windows11'
+    Write-Host '选择 Windows 安装盘。F 打开文件选择器，D 前往微软官网下载，或直接粘贴本地 ISO 完整路径。'
+    Write-Host '安装在虚拟机里。请勿运行安装助手或在宿主机上打开 setup.exe。'
+    while ($true) {
+        $choice=(Read-Host '回车选文件，D 下载，R 重新查看 ISO 文件夹，Q 退出').Trim().Trim('"')
+        if ($choice -eq 'Q') { throw '已取消选择安装镜像。可以稍后再次双击继续。' }
+        if ($choice -eq 'D') {
+            Write-Host "在 $url 选择「下载适用于 x64 设备的 Windows 11 磁盘映像 (ISO)」。"
+            Write-Host '选语言，保存原版 ISO，核对微软提供的 SHA-256。下载完成后回车选文件，或放入本项目 ISO 文件夹再输入 R。'
+            try { Start-Process -FilePath $url -ErrorAction Stop } catch { Write-Host '请手动用浏览器访问上面的微软网址。' }
+        } elseif ($choice -eq 'R') {
+            $candidate=Get-IsolationIsoCandidate $SourceRoot
+            if ($candidate) { return $candidate }
+        } elseif (-not $choice -or $choice -eq 'F') {
+            try { $picked=Show-IsolationIsoPicker $SourceRoot; if ($picked) { return $picked } }
+            catch { Write-Host '文件选择器不可用，可粘贴 ISO 完整路径。' }
+        } else {
+            Assert-LocalPath $choice
+            return $choice
+        }
+    }
+}
+
 function Get-IsolationWindowsMedia {
     [CmdletBinding()]
     param(

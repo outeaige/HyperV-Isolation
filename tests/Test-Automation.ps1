@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Work,[Parameter(Mandatory)][string]$Cache)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-foreach ($file in 'State','Host','Readiness','Diagnostics','Media') { . "$root\lib\$file.ps1" }
+foreach ($file in 'State','Host','Readiness','WindowsMedia','Diagnostics','Media') { . "$root\lib\$file.ps1" }
 $Work=Resolve-IsolationMediaPath $Work
 if (($Work+'\').StartsWith(($root+'\'),[StringComparison]::OrdinalIgnoreCase)) { throw 'Use a separate work directory.' }
 $base=Join-Path $Work ('wizard 中文 & test-'+[guid]::NewGuid().ToString('N'))
@@ -19,7 +19,11 @@ function Assert-WizardRejected([scriptblock]$Call,[string]$Case) {
     try { $null=& $Call } catch { $failed=$true }
     Assert-Wizard $failed $Case
 }
-function Start-Process { throw 'No process starts during simulation.' }
+function Start-Process($FilePath,$ErrorAction) {
+    if ($FilePath -cne 'https://www.microsoft.com/zh-cn/software-download/windows11') { throw 'Unexpected command' }
+    $sim.Official++
+}
+function Show-IsolationIsoPicker { $sim.Pickers++; $sim.File }
 function Read-Host { if (-not $sim.Inputs.Count) { throw 'unexpected prompt' }; $sim.Inputs.Dequeue() }
 function Write-Host {}
 function Save-IsolationDependency { throw 'No HTTP in offline tests.' }
@@ -28,15 +32,37 @@ function Get-VMSwitch { foreach ($name in 'Default Switch','external') {
 } }
 Assert-Wizard ((Select-IsolationUplink -Automatic).Name -eq 'Default Switch') 'default network'
 Assert-Wizard ((Select-IsolationUplink external -Automatic).Name -eq 'external') 'explicit uplink'
-$size=Get-IsolationSizing 16 18 200GB 6GB
-Assert-Wizard ($size.Cpu -eq 4 -and $size.MemoryGB -eq 8 -and $size.DiskGB -eq 96) 'upper bound'
-$size=Get-IsolationSizing 2 8 78GB 6GB
-Assert-Wizard ($size.Cpu -eq 2 -and $size.MemoryGB -eq 4 -and $size.DiskGB -eq 64) 'minimum'
-$size=Get-IsolationSizing 6 18 80GB 6GB
-Assert-Wizard ($size.MemoryGB -eq 6 -and $size.DiskGB -eq 64) 'tight disk'
-Assert-WizardRejected { Get-IsolationSizing 2 12 (78GB-1) 6GB } 'low disk'
-Assert-WizardRejected { Get-IsolationSizing 1 20 200GB 7GB } 'low threads'
-Assert-WizardRejected { Get-IsolationSizing 4 7 200GB 7GB } 'low RAM'
+$size=Get-IsolationSizing 16 18 200GB 6GB 32
+Assert-Wizard ($size.Cpu -eq 12 -and $size.StartupGB -eq 8 -and $size.MemoryGB -eq 24 -and $size.DiskGB -eq 120 -and $size.FullGrowthFits) '32 GiB example'
+$size=Get-IsolationSizing 2 8 78GB 6GB 12
+Assert-Wizard ($size.Cpu -eq 2 -and $size.StartupGB -eq 4 -and $size.MemoryGB -eq 6 -and $size.DiskGB -eq 120 -and -not $size.FullGrowthFits) 'minimum and thin disk'
+$size=Get-IsolationSizing 64 96 190GB 6GB 128
+Assert-Wizard ($size.Cpu -eq 32 -and $size.StartupGB -eq 8 -and $size.MemoryGB -eq 64 -and $size.DiskGB -eq 120) 'automatic caps'
+$size=Get-IsolationSizing 8 10 150GB 7GB 16 5 9 84
+Assert-Wizard ($size.Cpu -eq 5 -and $size.StartupGB -eq 6 -and $size.MemoryGB -eq 9 -and $size.DiskGB -eq 84) 'manual maxima'
+foreach ($t in 2,3,4,6,8,12,16,20,24,32,48,64,96,128) {
+    foreach ($gig in 8,10,12,16,24,32,48,64,128) {
+        $n=Get-IsolationSizing $t $gig 240GB 8GB $gig
+        Assert-Wizard ($n.Cpu -ge 2 -and $n.Cpu -le $t -and $n.Cpu -le 32 -and $n.Cpu%2 -eq 0 -and
+            $n.StartupGB -ge 4 -and $n.StartupGB -le $n.MemoryGB -and $n.MemoryGB -le 64 -and
+            $n.MemoryGB -le [math]::Max(4,($gig-6)) -and $n.DiskGB -eq 120) "sizing $t $gig"
+    }
+}
+Assert-WizardRejected { Get-IsolationSizing 2 8 (78GB-1) 6GB 16 } 'low disk'
+Assert-WizardRejected { Get-IsolationSizing 1 20 200GB 7GB 24 } 'low threads'
+Assert-WizardRejected { Get-IsolationSizing 4 7 200GB 7GB 8 } 'low RAM'
+Assert-WizardRejected { Get-IsolationSizing 8 12 200GB 7GB 16 12 } 'cpu beyond host'
+Assert-WizardRejected { Get-IsolationSizing 8 12 200GB 7GB 16 6 14 } 'insufficient RAM margin'
+$box=Join-Path $base 'ISO'
+[void][IO.Directory]::CreateDirectory($box)
+$iso=Join-Path $box 'Win11.iso'
+$sim=@{Inputs=[Collections.Queue]::new(@('D','F','Q'));Official=0;Pickers=0;File=$iso}
+Assert-Wizard ((Resolve-IsolationWindowsIso $base '' -Automatic) -eq $iso -and $sim.Official -eq 1 -and $sim.Pickers -eq 1) 'fixed official address and picker stub'
+[IO.File]::WriteAllText($iso,'fixture only')
+Assert-Wizard ((Resolve-IsolationWindowsIso $base '' -Automatic) -eq $iso -and $sim.Pickers -eq 1) 'single local ISO'
+[IO.File]::WriteAllText((Join-Path $box 'another.iso'),'fixture only')
+Assert-WizardRejected { Resolve-IsolationWindowsIso $base '' -Automatic } 'multiple media no silent selection'
+Assert-Wizard ((Resolve-IsolationWindowsIso $base $iso -Automatic) -eq $iso) 'explicit local file'
 Assert-WizardRejected { Enable-IsolationFeature ([pscustomobject]@{Ready=$false;Hardware=$true;Feature='Enabled'}) } 'VMMS unavailable'
 $editions=@([pscustomobject]@{Name='sample';Version='10';Index=3})
 $sim=@{Inputs=[Collections.Queue]::new(@('','3','1','03','9999','-1'))}
@@ -110,13 +136,13 @@ foreach ($name in 'Start.cmd','一键部署.cmd') {
 $wizard=Join-Path $base 'Start.ps1'
 [IO.File]::Copy((Join-Path $root 'Start.ps1'),$wizard)
 $stub=@(
-    'param($Action,[switch]$Apply,[switch]$Download,[switch]$Console,[switch]$EnableHyperV,[switch]$Automatic,[switch]$ConfirmRemoval,[switch]$ExperimentalGpu,[switch]$ConfirmInstalled)'
+    'param($Action,[switch]$Apply,[switch]$Download,[switch]$Console,[switch]$EnableHyperV,[switch]$Automatic,[switch]$ConfirmRemoval,[switch]$ExperimentalGpu,[switch]$InteractiveGpu,[switch]$ConfirmInstalled)'
     '$sim.Calls++; $sim.Parameters=$PSBoundParameters'
     'exit $sim.Response'
 )
 [IO.File]::WriteAllLines((Join-Path $base 'Deploy.ps1'),[string[]]$stub)
 $actions='Plan','Install','Check','Status','Start','Stop','Finish','GpuOn','GpuOff','Remove'
-$confirm=@{1='YES';6='DONE';7='GPU';9='REMOVE'}
+$confirm=@{1='YES';6='DONE';9='REMOVE'}
 foreach ($i in 0..9) {
     $sim=@{Calls=0;Response=0;Inputs=[Collections.Queue]::new()}
     $sim.Inputs.Enqueue([string]$i)
@@ -129,10 +155,10 @@ foreach ($i in 0..9) {
     Assert-Wizard ($p.Action -eq $actions[$i] -and $p.ContainsKey('Apply') -eq ($i -notin 2,3)) "flags $i"
     if ($i -eq 1) { Assert-Wizard ($p.Download -and $p.Console -and $p.EnableHyperV -and $p.Automatic) 'install arguments' }
     if ($i -eq 6) { Assert-Wizard $p.ConfirmInstalled 'finish guard' }
-    if ($i -eq 7) { Assert-Wizard $p.ExperimentalGpu 'GPU guard' }
+    if ($i -eq 7) { Assert-Wizard ($p.ExperimentalGpu -and $p.InteractiveGpu) 'GPU guard' }
     if ($i -eq 9) { Assert-Wizard $p.ConfirmRemoval 'remove guard' }
 }
-foreach ($i in 1,6,7,9) {
+foreach ($i in 1,6,9) {
     $sim=@{Calls=0;Inputs=[Collections.Queue]::new(@([string]$i,'NO'))}
     & $wizard
     Assert-Wizard ($LASTEXITCODE -eq 2 -and -not $sim.Calls) "cancel $i"

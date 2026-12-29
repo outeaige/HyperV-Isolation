@@ -111,11 +111,15 @@ foreach ($index in 0,2) {
     $dvd = Read-TestDvd $target
     Assert-MediaTest ($dvd.ContainsKey('Verify-Network.ps1') -and
         [Convert]::ToBase64String($dvd['Verify-Network.ps1']) -ceq [Convert]::ToBase64String($original)) "tools $index guest script"
+    foreach ($name in 'Compute.cmd','Verify-Compute.ps1','GpuProbe.cs') {
+        $expected=[IO.File]::ReadAllBytes((Join-Path $root ('guest\'+$name)))
+        Assert-MediaTest ($dvd.ContainsKey($name) -and [Convert]::ToBase64String($dvd[$name]) -ceq [Convert]::ToBase64String($expected)) "GPU tool $name"
+    }
     if ($index -eq 0) {
-        Assert-MediaTest ($dvd.Count -eq 1 -and -not $dvd.ContainsKey('Autounattend.xml')) 'default tools DVD has no answer file'
+        Assert-MediaTest ($dvd.Count -eq 4 -and -not $dvd.ContainsKey('Autounattend.xml')) 'default tools DVD has no answer file'
         continue
     }
-    Assert-MediaTest ($dvd.Count -eq 2 -and $dvd.ContainsKey('Autounattend.xml')) 'setup DVD root contents'
+    Assert-MediaTest ($dvd.Count -eq 5 -and $dvd.ContainsKey('Autounattend.xml')) 'setup DVD root contents'
     $text = [Text.Encoding]::UTF8.GetString($dvd['Autounattend.xml'])
     $xml = [xml]$text
     $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
@@ -150,4 +154,40 @@ try {
     $secret.Dispose()
 }
 Assert-MediaTest (@(Get-ChildItem -LiteralPath $case -Directory -Force).Count -eq 0) 'private stages cleaned'
+# Inert metadata and fabricated text files only. Never enumerate or export a real driver.
+$stage=Join-Path $case ('gpu-source-'+[guid]::NewGuid().ToString('N'))
+$driver=Join-Path $stage 'package\sample.inf_amd64_mock'
+[void][IO.Directory]::CreateDirectory($driver)
+$profile=@{ Schema=1; VendorId='10DE'; DeviceId='0FFF'; Model='示例卡'; Driver='32.5.3.1'; Package=$false }
+$gpuSource=Join-Path $stage 'profile.json'
+$inf=Join-Path $driver 'sample.inf'
+$catalog=Join-Path $driver 'sample.cat'
+function New-TestDisplayDvd([string]$Name) {
+    [IO.File]::WriteAllText($gpuSource, ($profile | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+    $image=Join-Path $case ($Name+'.iso')
+    $sha=Invoke-IsolationImageBuild -SourceRoot $root -Cache $Cache -Work $case -OutFile $image -Mode Gpu -GpuSource $stage
+    Assert-MediaTest ($sha -eq (Get-FileHash -LiteralPath $image).Hash) "GPU media hash $Name"
+    Read-TestDvd $image
+}
+$d=New-TestDisplayDvd 'pair'
+$pair=[Text.Encoding]::UTF8.GetString($d['GPU.json']) | ConvertFrom-Json
+Assert-MediaTest ($d.Count -eq 1 -and -not $pair.Package -and $pair.Inf -ceq '' -and $pair.Model -ceq $profile.Model) 'no opt-in no package'
+$profile.Package=$true
+$lines=@('[Version]','DriverVer = 01/02/2026,32.5.3.1','[Samples]','name=fixture, PCI\VEN_10DE&DEV_0FFF&SUBSYS_00000000')
+[IO.File]::WriteAllLines($inf,$lines,[Text.Encoding]::Unicode)
+Assert-MediaFailure { New-TestDisplayDvd 'no-cat' } '构建失败' 'require catalog'
+[IO.File]::WriteAllText($catalog,'placeholder, not a driver')
+$profile.Driver='32.5.4.1'
+Assert-MediaFailure { New-TestDisplayDvd 'version' } '构建失败' 'reject other driver version'
+$profile.Driver='32.5.3.1'
+$profile.DeviceId='0FF0'
+Assert-MediaFailure { New-TestDisplayDvd 'device' } '构建失败' 'reject another device'
+$profile.DeviceId='0FFF'
+$d=New-TestDisplayDvd 'paired-driver'
+$pair=[Text.Encoding]::UTF8.GetString($d['GPU.json']) | ConvertFrom-Json
+Assert-MediaTest ($d.Count -eq 2 -and $d.ContainsKey('DRV') -and $pair.Package -and $pair.Inf -ceq 'sample.inf' -and $pair.Driver -ceq $profile.Driver) 'paired DVD with test metadata'
+[IO.File]::WriteAllText((Join-Path $driver 'other.inf'),'other')
+Assert-MediaFailure { New-TestDisplayDvd 'two-inf' } '构建失败' 'ambiguous package rejected'
+$profile['Unknown']='skip'
+Assert-MediaFailure { New-TestDisplayDvd 'extra' } '构建失败' 'unknown profile fields rejected'
 "PASS media ($script:checks offline checks)"

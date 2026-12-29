@@ -8,6 +8,8 @@ $OutDir=Resolve-IsolationMediaPath $OutDir
 if (($OutDir+'\').StartsWith(($root+'\'),[StringComparison]::OrdinalIgnoreCase)) { throw '请在源码目录外打包。' }
 $null=Read-IsolationLock $root
 $items=@(
+    'lib/Gpu.ps1','guest/Compute.cmd','guest/GpuProbe.cs','guest/Verify-Compute.ps1',
+    'tests/Test-Gpu.ps1','tests/Test-Prepare.ps1','ISO/README.md','docs/算力共享.md','.github/ISSUE_TEMPLATE/installation.md',
     'LICENSE','一键部署.cmd','lib/WindowsMedia.ps1','lib/Readiness.ps1','lib/Diagnostics.ps1','tests/Test-Flow.ps1','tests/Test-Automation.ps1','tests/Test-WindowsMedia.ps1',
     '.gitignore','.gitattributes','README.md','AGENT.md','Start.cmd','Start.ps1','Deploy.ps1','dependencies.lock.json',
     'gateway/boot.sh','gateway/init.sh','gateway/lease.sh','gateway/build.py','gateway/tools_iso.py','gateway/firewall.nft',
@@ -38,7 +40,7 @@ foreach ($rel in $items) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 [void][IO.Directory]::CreateDirectory($OutDir)
-$name='HyperV-Isolation-0.2.0-preview.1.zip'
+$name='HyperV-Isolation-0.3.0-preview.1.zip'
 $target=Join-Path $OutDir $name
 $checksum=$target+'.sha256'
 if ([IO.File]::Exists($target) -or [IO.File]::Exists($checksum)) { throw '输出已存在。请选择新的输出目录。' }
