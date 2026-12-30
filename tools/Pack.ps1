@@ -8,6 +8,7 @@ $OutDir=Resolve-IsolationMediaPath $OutDir
 if (($OutDir+'\').StartsWith(($root+'\'),[StringComparison]::OrdinalIgnoreCase)) { throw '请在源码目录外打包。' }
 $null=Read-IsolationLock $root
 $items=@(
+    'docs/images/network.svg','docs/images/network-mobile.svg','docs/images/hardware.svg','docs/images/hardware-mobile.svg',
     'lib/Gpu.ps1','guest/Compute.cmd','guest/GpuProbe.cs','guest/Verify-Compute.ps1',
     'tests/Test-Gpu.ps1','tests/Test-Prepare.ps1','ISO/README.md','docs/算力共享.md','.github/ISSUE_TEMPLATE/installation.md',
     'LICENSE','一键部署.cmd','lib/WindowsMedia.ps1','lib/Readiness.ps1','lib/Diagnostics.ps1','tests/Test-Flow.ps1','tests/Test-Automation.ps1','tests/Test-WindowsMedia.ps1',

@@ -55,4 +55,9 @@
 !/tests/Test-Prepare.ps1
 !/ISO/README.md
 !/docs/算力共享.md
+!/docs/images/
+!/docs/images/network.svg
+!/docs/images/network-mobile.svg
+!/docs/images/hardware.svg
+!/docs/images/hardware-mobile.svg
 !/.github/ISSUE_TEMPLATE/installation.md
