@@ -1,7 +1,7 @@
 ﻿# Windows PowerShell 5.1. No probes on import.
 function Get-IsolationPlan {
     [pscustomobject][ordered]@{
-        Mode='OfflinePlan'; Version='0.3.0-preview.1'
+        Mode='OfflinePlan'; Version='0.3.0-preview.2'
         Changes=$false; HostChecked=$false; EgressVerified=$false
         Gateway='Gen1 / 2 vCPU / 1536 MiB / private LAN + selected uplink'
         Guest='Gen2 / Secure Boot / vTPM / one private NIC / new dynamic VHDX'

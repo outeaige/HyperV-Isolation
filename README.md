@@ -8,7 +8,9 @@
 
 这个想法受 [GoldCage](https://github.com/jidouqie/goldcage) 启发。它把工具和浏览器放进 Docker 桌面。我想多走一步，让 Agent 也能装那些只有 Windows 版本的软件，哪怕要重启，也能单独重启它自己的系统。
 
-**[下载一键部署包](https://github.com/outeaige/HyperV-Isolation/releases/download/v0.3.0-preview.1/HyperV-Isolation-0.3.0-preview.1.zip)**　[校验和版本说明](https://github.com/outeaige/HyperV-Isolation/releases/tag/v0.3.0-preview.1)　[让 Agent 帮我装](AGENT.md)　[直接看安装步骤](#开始安装)　[怎么用上显卡](docs/算力共享.md)
+**[下载一键部署包](https://github.com/outeaige/HyperV-Isolation/releases/download/v0.3.0-preview.2/HyperV-Isolation-0.3.0-preview.2.zip)**　[校验和版本说明](https://github.com/outeaige/HyperV-Isolation/releases/tag/v0.3.0-preview.2)　[让 Agent 帮我装](AGENT.md)　[直接看安装步骤](#开始安装)　[怎么用上显卡](docs/算力共享.md)
+
+**先试试看？** [单独下载离线图解](https://github.com/outeaige/HyperV-Isolation/releases/download/v0.3.0-preview.2/HyperV-Isolation-Guide-0.3.0-preview.2.html)，或解压部署包后双击 `先看这里.html`。点一下“只断节点”，看哪条线会断。再填自己的线程数、总内存和可用内存，试算能分给虚拟机多少。页面不读取硬件、不联网，也不会启动安装。
 
 > **0.3 预览版，征集独立测试机反馈。** 脚本、镜像构建和模拟故障已做离线验证。这版还没在真实电脑上跑完安装、断链和 GPU 测试。请先用有备份、能恢复的测试机，别直接上工作主力机。
 
@@ -30,7 +32,7 @@
 **如果隧道断了呢？** Agent 没有第二张网卡可以换，网关的防火墙也不允许它绕过隧道直接上网。想验证这层保护，关键是让电脑保持联网，只停掉指定节点。
 
 <details>
-<summary><b>断链保护怎么验收？看正常、断开、恢复三次结果</b></summary>
+<summary><b>怎么验证正常、断开和恢复？</b></summary>
 
 在获准使用的测试机上，保持上联畅通，让两台虚拟机都继续运行。先从独立渠道确认预期出口，再在 **Agent 虚拟机**里按[验收清单](docs/验收.md)运行工具盘里的 `Verify-Network.ps1 -Online`。准备好另一台能停用和恢复测试节点的设备。
 

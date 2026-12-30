@@ -25,6 +25,7 @@ try {
     Write-Output "PASS PowerShell parser and encoding ($($files.Count) files)"
     Get-IsolationDependencies -SourceRoot $root -Cache $Cache
     Write-Output 'PASS locked dependencies (size, SHA-256, source rules)'
+    & "$PSScriptRoot\Test-Guide.ps1"
     & "$PSScriptRoot\Test-State.ps1" -Work $runs
     & "$PSScriptRoot\Test-WindowsMedia.ps1"
     & "$PSScriptRoot\Test-Automation.ps1" -Work $runs -Cache $Cache

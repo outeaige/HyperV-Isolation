@@ -8,6 +8,7 @@ $OutDir=Resolve-IsolationMediaPath $OutDir
 if (($OutDir+'\').StartsWith(($root+'\'),[StringComparison]::OrdinalIgnoreCase)) { throw '请在源码目录外打包。' }
 $null=Read-IsolationLock $root
 $items=@(
+    '先看这里.html','tests/Test-Guide.ps1',
     'docs/images/network.svg','docs/images/network-mobile.svg','docs/images/hardware.svg','docs/images/hardware-mobile.svg',
     'lib/Gpu.ps1','guest/Compute.cmd','guest/GpuProbe.cs','guest/Verify-Compute.ps1',
     'tests/Test-Gpu.ps1','tests/Test-Prepare.ps1','ISO/README.md','docs/算力共享.md','.github/ISSUE_TEMPLATE/installation.md',
@@ -41,7 +42,7 @@ foreach ($rel in $items) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.IO.Compression
 [void][IO.Directory]::CreateDirectory($OutDir)
-$name='HyperV-Isolation-0.3.0-preview.1.zip'
+$name='HyperV-Isolation-0.3.0-preview.2.zip'
 $target=Join-Path $OutDir $name
 $checksum=$target+'.sha256'
 if ([IO.File]::Exists($target) -or [IO.File]::Exists($checksum)) { throw '输出已存在。请选择新的输出目录。' }
